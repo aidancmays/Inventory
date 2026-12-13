@@ -70,10 +70,42 @@ namespace InventorySystem
         public static bool UseHere(Inventory inventory, ItemStack stack)
         {
             if (!CanUse(inventory, stack, out ConsumableItem consumable)) return false;
-            if (!consumable.Use(inventory.gameObject)) return false;
 
-            if (consumable.ConsumedOnUse) inventory.Remove(stack, 1);
+            if (consumable.HasAmount)
+            {
+                float poured = consumable.UseAmount(inventory.gameObject, stack.Amount);
+                if (poured <= 0f) return false;
+                TakeUsed(inventory, stack, consumable, poured);
+                return true;
+            }
+
+            if (!consumable.Use(inventory.gameObject)) return false;
+            TakeUsed(inventory, stack, consumable, 0f);
             return true;
+        }
+
+        /// <summary>
+        /// After a use: takes what was used from the stack (one, or <paramref name="poured"/> of its amount) if it is
+        /// used up, and puts what it leaves behind in the inventory once one is gone. For code holding the real contents.
+        /// </summary>
+        public static void TakeUsed(Inventory inventory, ItemStack stack, ConsumableItem consumable, float poured)
+        {
+            if (inventory == null || consumable == null || !inventory.Contains(stack)) return;
+
+            bool gone = false;
+            if (consumable.HasAmount)
+            {
+                // The amount always goes down; one is only removed (used up) with Consumed On Use.
+                if (poured <= 0f) return;
+                gone = consumable.ConsumedOnUse && stack.Amount - poured <= ItemStack.AmountTolerance;
+                inventory.TakeAmount(stack, poured, consumable.ConsumedOnUse);
+            }
+            else if (consumable.ConsumedOnUse)
+            {
+                gone = inventory.Remove(stack, 1) > 0;
+            }
+
+            if (gone && consumable.LeavesBehind != null) inventory.Add(consumable.LeavesBehind, 1);
         }
 
         /// <summary>Is the stack a consumable this inventory carries, outside storage?</summary>

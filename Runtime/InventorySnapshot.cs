@@ -14,6 +14,23 @@ namespace InventorySystem
             public string item;
             public int count;
             public string instance;
+            /// <summary>What each one holds, for items with an amount (negative = full).</summary>
+            public float amount;
+            /// <summary>Where it sat in a grid bag (top-left cell), when <see cref="placed"/>.</summary>
+            public int x, y;
+            /// <summary>
+            /// It was in a grid bag and x, y say where. False in saves from before grids (and for other bags): it is put
+            /// wherever it fits.
+            /// </summary>
+            public bool placed;
+            /// <summary>Turned a quarter turn in its grid bag.</summary>
+            public bool rotated;
+            /// <summary>ItemState.blessing: above 0 blessed, below 0 cursed (0 in saves from before states).</summary>
+            public int blessing;
+            /// <summary>ItemState.unidentified (false in saves from before states: known).</summary>
+            public bool unidentified;
+            /// <summary>ItemState.wear: uses taken off its durability (0 in saves from before durability: as new).</summary>
+            public int wear;
         }
 
         public List<Stack> stacks = new List<Stack>();

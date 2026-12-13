@@ -35,6 +35,8 @@ namespace InventorySystem
             [Min(0)] public int rings = 4;
             [Min(0)] public int quickItems = 5;
             [Min(0)] public int spells = 10;
+            [Tooltip("Ammunition slots (arrows, bolts). One is selected at a time.")]
+            [Min(0)] public int ammo;
 
             [Tooltip("Off: no armour slots (e.g. for a creature).")]
             public bool armor = true;
@@ -54,6 +56,7 @@ namespace InventorySystem
                     case EquipSlotType.Ring: return rings;
                     case EquipSlotType.QuickItem: return quickItems;
                     case EquipSlotType.Spell: return spells;
+                    case EquipSlotType.Ammo: return ammo;
                     case EquipSlotType.Head: return armor && head ? 1 : 0;
                     case EquipSlotType.Chest: return armor && chest ? 1 : 0;
                     case EquipSlotType.Hands: return armor && hands ? 1 : 0;
@@ -86,6 +89,13 @@ namespace InventorySystem
                  "on the Inventory, added if there is none). What it replaces goes back to the space it left; " +
                  "unequipping puts it in a bag and is refused when there is no room. Off: equipped items stay in their bags.")]
         [SerializeField] bool equippedItemsLeaveTheBag;
+
+        [Tooltip("Cursed items (ItemStack.Blessing below 0) can't be taken off once equipped: not unequipped, replaced, " +
+                 "dropped, or (in a cycled slot such as a hand) switched away from. Curse Holds can lift it from code.")]
+        [SerializeField] bool cursedItemsStick;
+
+        [Tooltip("Equipping an item identifies it (ItemState): its owner learns whether it is blessed or cursed.")]
+        [SerializeField] bool equippingIdentifies;
 
         static readonly EquipSlotType[] AllTypes = (EquipSlotType[])Enum.GetValues(typeof(EquipSlotType));
 
@@ -131,6 +141,31 @@ namespace InventorySystem
 
         /// <summary>Equipped items are taken out of their bags (see the field's tooltip).</summary>
         public bool EquippedItemsLeaveTheBag => equippedItemsLeaveTheBag;
+
+        /// <summary>See the Cursed Items Stick tooltip and <see cref="IsStuck"/>.</summary>
+        public bool CursedItemsStick { get => cursedItemsStick; set => cursedItemsStick = value; }
+
+        /// <summary>Equipping an item identifies it (Inventory.Identify).</summary>
+        public bool EquippingIdentifies { get => equippingIdentifies; set => equippingIdentifies = value; }
+
+        /// <summary>
+        /// Optional, with Cursed Items Stick: asked about an equipped cursed stack; false lets it come off for now (in a
+        /// safe place, once a curse is lifted...). Null = cursed items always stick.
+        /// </summary>
+        public Func<ItemStack, bool> CurseHolds { get; set; }
+
+        /// <summary>
+        /// Optional: more stat modifiers a stack adds while in effect, on top of its item's own (a blessed piece of armour
+        /// guarding better, say). Asked each time it comes into effect; the stack is their source, like the item's.
+        /// </summary>
+        public Func<ItemStack, IEnumerable<StatModifierSpec>> ExtraModifiers { get; set; }
+
+        /// <summary>
+        /// Equipped, cursed, and held on by its curse (Cursed Items Stick): it can't come off or be switched away from.
+        /// It still leaves when it is taken out of the inventory (breaking with Inventory.Wear, for one).
+        /// </summary>
+        public bool IsStuck(ItemStack stack) =>
+            cursedItemsStick && stack != null && stack.State.IsCursed && IsEquipped(stack) && (CurseHolds == null || CurseHolds(stack));
 
         bool Leaves => equippedBag != null;
 
@@ -226,11 +261,11 @@ namespace InventorySystem
             return index >= 0 && index < array.Length ? array[index] : null;
         }
 
-        /// <summary>Types with several slots of which one is selected at a time: hands, quick items, spells.</summary>
+        /// <summary>Types with several slots of which one is selected at a time: hands, quick items, spells, ammo.</summary>
         public static bool IsCycled(EquipSlotType type)
         {
             return type == EquipSlotType.RightHand || type == EquipSlotType.LeftHand
-                || type == EquipSlotType.QuickItem || type == EquipSlotType.Spell;
+                || type == EquipSlotType.QuickItem || type == EquipSlotType.Spell || type == EquipSlotType.Ammo;
         }
 
         /// <summary>The selected index of a cycled type (0 for others).</summary>
@@ -243,6 +278,24 @@ namespace InventorySystem
         public ItemStack InHand(EquipSlotType hand) => hand == EquipSlotType.LeftHand ? heldWeapon[1] : hand == EquipSlotType.RightHand ? heldWeapon[0] : null;
 
         public ItemStack SelectedQuickItem => SelectedSlot(EquipSlotType.QuickItem)?.Item;
+
+        /// <summary>
+        /// The ammunition to shoot: the selected Ammo slot's stack, or (when that slot is empty) the first other Ammo slot
+        /// with something in it, so running out of one falls through to the next. Null = none.
+        /// </summary>
+        public ItemStack ActiveAmmo
+        {
+            get
+            {
+                ItemStack chosen = SelectedSlot(EquipSlotType.Ammo)?.Item;
+                if (chosen != null) return chosen;
+                foreach (EquipSlot slot in slots[EquipSlotType.Ammo])
+                {
+                    if (!slot.IsEmpty) return slot.Item;
+                }
+                return null;
+            }
+        }
 
         /// <summary>The selected spell, if it is within the attunement (else null).</summary>
         public ItemStack SelectedSpell
@@ -324,6 +377,8 @@ namespace InventorySystem
             else if (!inventory.Contains(stack)) reason = "it is not in the inventory";
             else if (stack.Bag.IsStorage) reason = "it is in storage";
             else if (!stack.Item.CanGoIn(type)) reason = $"{stack.Item.DisplayName} can't go in {type}";
+            else if (slot.Item != stack && IsStuck(slot.Item)) reason = $"{slot.Item.Item.DisplayName} is cursed";
+            else if (slot.Item != stack && IsStuck(stack)) reason = $"{stack.Item.DisplayName} is cursed";
             else if (stack.Item is EquipmentItem equipment && equipment.OnlyOneEquipped && HoldsOther(stack, slot)) reason = $"{stack.Item.DisplayName} is already equipped";
             else if (type == EquipSlotType.Spell && !IsInSpellSlot(stack)
                      && AttunementUsed - CostOf(slot.Item) + CostOf(stack) > AttunementCapacity) reason = "not enough attunement";
@@ -370,6 +425,7 @@ namespace InventorySystem
             }
 
             if (IsCycled(type) && SelectedSlot(type).IsEmpty) SetSelected(type, index);
+            if (equippingIdentifies) inventory.Identify(stack);
 
             Refresh();
             return true;
@@ -404,13 +460,59 @@ namespace InventorySystem
         }
 
         /// <summary>
+        /// Gives new items straight into an empty slot (handing things back): with Equipped Items Leave The Bag they
+        /// never need bag room. Returns how many went in (0 if the slot isn't empty or won't take it).
+        /// </summary>
+        public int AddInto(EquipSlotType type, int index, ItemDefinition item, int count, float amount, ItemState state)
+        {
+            EquipSlot slot = Get(type, index);
+            if (slot == null || !slot.IsEmpty || item == null || count <= 0 || !item.CanGoIn(type)) return 0;
+
+            if (Leaves)
+            {
+                // Unequipped for a moment in the Equipped bag: HandleStackChanged leaves stacks there alone.
+                ItemStack stack = inventory.AddNewStack(equippedBag, item, count, amount, state);
+                if (stack == null) return 0;
+                if (!Equip(stack, type, index))
+                {
+                    inventory.Remove(stack, stack.Count);
+                    return 0;
+                }
+                return stack.Count;
+            }
+
+            var before = new List<ItemStack>();
+            inventory.FindAll(item, before);
+            int added = inventory.Add(item, count, amount, state);
+            if (added <= 0) return 0;
+
+            // The stack they went into: a new one if there is one, else any of that item that isn't equipped.
+            var found = new List<ItemStack>();
+            inventory.FindAll(item, found);
+            ItemStack into = null;
+            foreach (ItemStack s in found)
+            {
+                if (!before.Contains(s) && !IsEquipped(s)) { into = s; break; }
+            }
+            if (into == null)
+            {
+                foreach (ItemStack s in found)
+                {
+                    if (!IsEquipped(s)) { into = s; break; }
+                }
+            }
+            if (into != null) Equip(into, type, index);
+            return added;
+        }
+
+        /// <summary>
         /// Empties a slot. With Equipped Items Leave The Bag the item goes into the first bag with room for it, and
         /// stays equipped if there is none (see UnequipInto).
         /// </summary>
         public void Unequip(EquipSlotType type, int index)
         {
             EquipSlot slot = Get(type, index);
-            if (slot == null || slot.IsEmpty) return;
+            if (slot == null || slot.IsEmpty || IsStuck(slot.Item)) return;
 
             if (Leaves)
             {
@@ -431,7 +533,7 @@ namespace InventorySystem
         public bool UnequipInto(EquipSlotType type, int index, InventoryBag bag, int bagIndex)
         {
             EquipSlot slot = Get(type, index);
-            if (slot == null || slot.IsEmpty) return false;
+            if (slot == null || slot.IsEmpty || IsStuck(slot.Item)) return false;
 
             if (!Leaves)
             {
@@ -444,6 +546,7 @@ namespace InventorySystem
             if (bag == null) bag = inventory.BagWithRoomFor(stack.Item);
             if (bag == null || bag.HoldsEquipped || inventory.GetBag(bag.Id) != bag) return false;
             if (!bag.IsStorage && !bag.Accepts(stack.Item)) return false;
+            if (bag.IsGrid) return UnequipIntoGrid(slot, stack, bag, bagIndex);
 
             if (!bag.IsFull)
             {
@@ -461,6 +564,46 @@ namespace InventorySystem
             SetSlot(slot, null);
             inventory.Relocate(stack, bag, bagIndex);
             inventory.Relocate(other, equippedBag, int.MaxValue);
+            SetSlot(slot, other);
+            Refresh();
+            return true;
+        }
+
+        /// <summary>
+        /// UnequipInto for a grid bag: bagIndex is a cell. If the item fits there it goes there; if it would cover one
+        /// stack that can take the slot, they swap. An index that is no cell puts it wherever it fits.
+        /// </summary>
+        bool UnequipIntoGrid(EquipSlot slot, ItemStack stack, InventoryBag bag, int bagIndex)
+        {
+            if (!bag.IsCellIndex(bagIndex))
+            {
+                if (!bag.TryFindPlace(stack.Item, out Vector2Int free, out bool turned)) return false;
+                SetSlot(slot, null);
+                inventory.Relocate(stack, bag, bag.IndexFor(free, turned));
+                Refresh();
+                return true;
+            }
+
+            Vector2Int cell = bag.CellAt(bagIndex);
+            Vector2Int size = InventoryBag.SizeOf(stack.Item, InventoryBag.IsRotatedIndex(bagIndex));
+            if (bag.Fits(size, cell))
+            {
+                SetSlot(slot, null);
+                inventory.Relocate(stack, bag, bagIndex);
+                Refresh();
+                return true;
+            }
+
+            var area = new RectInt(cell, size);
+            var under = new List<ItemStack>();
+            bag.StacksUnder(area, under);
+            if (bag.IsStorage || under.Count != 1 || !bag.Fits(size, cell, under[0])) return false;
+            ItemStack other = under[0];
+            if (!Fits(other, slot)) return false;
+
+            SetSlot(slot, null);
+            inventory.Relocate(other, equippedBag, int.MaxValue);
+            inventory.Relocate(stack, bag, bagIndex);
             SetSlot(slot, other);
             Refresh();
             return true;
@@ -498,6 +641,7 @@ namespace InventorySystem
         public void Select(EquipSlotType type, int index)
         {
             if (!IsCycled(type) || Get(type, index) == null || Selected(type) == index) return;
+            if (IsStuck(SelectedSlot(type)?.Item)) return;
 
             SetSelected(type, index);
             Refresh();
@@ -516,6 +660,7 @@ namespace InventorySystem
             if (count == 0) return false;
 
             int current = Selected(type);
+            if (IsStuck(array[Mathf.Clamp(current, 0, count - 1)].Item)) return false;
             int step = direction < 0 ? -1 : 1;
             for (int i = 1; i < count; i++)
             {
@@ -533,11 +678,8 @@ namespace InventorySystem
         public bool UseQuickItem()
         {
             ItemStack stack = SelectedQuickItem;
-            if (stack == null || !(stack.Item is ConsumableItem consumable)) return false;
-            if (!consumable.Use(gameObject)) return false;
-
-            if (consumable.ConsumedOnUse) inventory.Remove(stack, 1);
-            return true;
+            if (stack == null || !(stack.Item is ConsumableItem)) return false;
+            return InventoryRequests.UseHere(inventory, stack);
         }
 
         // ---- Saving ----
@@ -687,10 +829,35 @@ namespace InventorySystem
             }
             else if (stack.Bag != null && !stack.Bag.HoldsEquipped && !stack.Bag.IsStorage && stack.Bag.Accepts(displaced.Item))
             {
-                // Into the space the stack leaves.
-                toBag = stack.Bag;
-                toIndex = inventory.IndexOf(stack);
-                return true;
+                InventoryBag bag = stack.Bag;
+                if (!bag.IsGrid)
+                {
+                    // Into the space the stack leaves.
+                    toBag = bag;
+                    toIndex = inventory.IndexOf(stack);
+                    return true;
+                }
+
+                // Into the cells the stack leaves, if it fits there, else anywhere in that bag it fits once they are free.
+                // Upright, then turned the way the stack was.
+                if (bag.Fits(displaced.Item, stack.Cell, stack))
+                {
+                    toBag = bag;
+                    toIndex = bag.IndexOfCell(stack.Cell);
+                    return true;
+                }
+                if (bag.Fits(InventoryBag.SizeOf(displaced.Item, true), stack.Cell, stack))
+                {
+                    toBag = bag;
+                    toIndex = bag.IndexFor(stack.Cell, true);
+                    return true;
+                }
+                if (bag.TryFindPlace(displaced.Item, out Vector2Int free, out bool turned, stack))
+                {
+                    toBag = bag;
+                    toIndex = bag.IndexFor(free, turned);
+                    return true;
+                }
             }
 
             toBag = inventory.BagWithRoomFor(displaced.Item);
@@ -793,7 +960,12 @@ namespace InventorySystem
 
             // One weapon held in both hands is applied twice; its modifiers' source is the stack either way, so they
             // are only added for the first hand (and removed with the last, see RemoveEffects).
-            if (stats != null && !AppliedElsewhere(stack, hand)) stats.AddModifiers(item.Modifiers, stack);
+            if (stats != null && !AppliedElsewhere(stack, hand))
+            {
+                stats.AddModifiers(item.Modifiers, stack);
+                IEnumerable<StatModifierSpec> extra = ExtraModifiers?.Invoke(stack);
+                if (extra != null) stats.AddModifiers(extra, stack);
+            }
             foreach (GameplayTag tag in item.Tags) tags.Add(tag);
 
             var context = new EquipContext(this, stack, hand as EquipSlotType?);

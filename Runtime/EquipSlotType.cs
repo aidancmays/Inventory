@@ -22,5 +22,11 @@ namespace InventorySystem
 
         /// <summary>Attuned spells. One is selected (and granted) at a time; the others are cycled to.</summary>
         Spell,
+
+        /// <summary>
+        /// Ammunition (arrows, bolts) for a ranged weapon: AmmoItems, in stacks. One is selected (the one shot) and the
+        /// others are cycled to. Added after Spell so saved slot types keep their numbers.
+        /// </summary>
+        Ammo,
     }
 }

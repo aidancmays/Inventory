@@ -22,6 +22,10 @@ namespace InventorySystem
         [TextArea]
         [SerializeField] string description;
 
+        [Tooltip("Optional flavour text, shown apart from the description (lore, a line about the item). Empty = none.")]
+        [TextArea]
+        [SerializeField] string flavorText;
+
         [SerializeField] Sprite icon;
 
         [Tooltip("What kind of item this is (Weapon, Consumable, Key Item...). Decides which inventory bag it goes in.")]
@@ -31,11 +35,51 @@ namespace InventorySystem
         [Min(0)]
         [SerializeField] protected int maxStack = 1;
 
+        [Tooltip("Each one holds an amount of something, up to this (a flask's fill, a lamp's oil). Only ones holding the same amount stack together. 0 = it holds no amount.")]
+        [Min(0f)]
+        [SerializeField] protected float maxAmount = 0f;
+
+        [Tooltip("Cells it takes in a grid bag: X across, Y down (a knife 1 x 1, a sword 1 x 2, a great sword 1 x 3). " +
+                 "Bags that aren't grids ignore it.")]
+        [SerializeField] Vector2Int gridSize = Vector2Int.one;
+
+        [Tooltip("Uses before it breaks (Inventory.Wear: what counts as a use is the game's to say, a hit landed or taken). " +
+                 "0 = it never breaks.")]
+        [Min(0)]
+        [SerializeField] int durability;
+
         public string Id => string.IsNullOrEmpty(id) ? name : id;
         public string DisplayName => string.IsNullOrEmpty(displayName) ? name : displayName;
         public string Description => description;
+        public string FlavorText => flavorText;
         public Sprite Icon => icon;
         public GameplayTag Category => category;
+
+        /// <summary>Each one holds an amount, up to <see cref="MaxAmount"/> (see ItemStack.Amount).</summary>
+        public bool HasAmount => maxAmount > 0f;
+
+        /// <summary>Most each one holds. 0 for items without an amount.</summary>
+        public float MaxAmount => maxAmount;
+
+        /// <summary>
+        /// Cells it takes in a grid bag (InventoryBag.IsGrid): x across, y down, each at least 1. Settable from code for
+        /// items made at runtime and tests.
+        /// </summary>
+        public Vector2Int GridSize
+        {
+            get => new Vector2Int(Mathf.Max(1, gridSize.x), Mathf.Max(1, gridSize.y));
+            set => gridSize = new Vector2Int(Mathf.Max(1, value.x), Mathf.Max(1, value.y));
+        }
+
+        /// <summary>Uses before it breaks (see Inventory.Wear). 0 = it never breaks. Settable from code (tests, runtime items).</summary>
+        public int Durability
+        {
+            get => durability;
+            set => durability = Mathf.Max(0, value);
+        }
+
+        /// <summary>It wears out and breaks (<see cref="Durability"/> above 0).</summary>
+        public bool Breaks => durability > 0;
 
         /// <summary>More than one fits in a stack.</summary>
         public bool Stacks => maxStack != 1;
