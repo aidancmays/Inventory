@@ -58,6 +58,18 @@ namespace InventorySystem.Netcode
         /// </summary>
         public event Action<ItemDefinition, int> Dropped;
 
+        /// <summary>
+        /// (item, count, amount): the same as <see cref="Dropped"/>, with what each one held for items with an amount
+        /// (0 for others). Use one or the other.
+        /// </summary>
+        public event Action<ItemDefinition, int, float> DroppedWithAmount;
+
+        /// <summary>
+        /// (item, count, amount, state): the same as <see cref="Dropped"/>, with what each one held and its ItemState
+        /// (blessed, cursed, identified), so a pickup can carry them. Use one of the three.
+        /// </summary>
+        public event Action<ItemDefinition, int, float, ItemState> DroppedWithState;
+
         public Inventory Inventory => inventory;
         public Equipment Equipment => equipment;
 
@@ -222,6 +234,18 @@ namespace InventorySystem.Netcode
             }
             if (consumable.ConsumedOnUse && stack.Count - unconfirmed <= 0) return false;
 
+            if (consumable.HasAmount)
+            {
+                // One pour at a time: the amount left is only known once the server has taken this one.
+                if (unconfirmed > 0) return false;
+                float poured = consumable.UseAmount(gameObject, stack.Amount);
+                if (poured <= 0f) return false;
+                int pour = ++sent;
+                unconfirmedUses.Add((pour, stack.InstanceId));
+                PourRpc(stack.InstanceId, poured, pour);
+                return true;
+            }
+
             if (!consumable.Use(gameObject)) return false;
 
             if (consumable.ConsumedOnUse)
@@ -337,8 +361,18 @@ namespace InventorySystem.Netcode
         void ConsumeRpc(string instance, int request)
         {
             ItemStack stack = inventory.Find(instance);
-            if (InventoryRequests.CanUse(inventory, stack, out ConsumableItem consumable) && consumable.ConsumedOnUse)
-                inventory.Remove(stack, 1);
+            if (InventoryRequests.CanUse(inventory, stack, out ConsumableItem consumable) && !consumable.HasAmount)
+                InventoryRequests.TakeUsed(inventory, stack, consumable, 0f);
+            Handled(request);
+        }
+
+        /// <summary>The owner poured this much from one (an item with an amount) already: take it.</summary>
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Owner)]
+        void PourRpc(string instance, float poured, int request)
+        {
+            ItemStack stack = inventory.Find(instance);
+            if (InventoryRequests.CanUse(inventory, stack, out ConsumableItem consumable) && consumable.HasAmount)
+                InventoryRequests.TakeUsed(inventory, stack, consumable, Mathf.Clamp(poured, 0f, stack.Amount));
             Handled(request);
         }
 
@@ -386,11 +420,18 @@ namespace InventorySystem.Netcode
 
         int Drop(ItemStack stack, int count)
         {
-            if (stack == null) return 0;
+            if (stack == null || (equipment != null && equipment.IsStuck(stack))) return 0;
 
             ItemDefinition item = stack.Item;
+            float amount = stack.Amount;
+            ItemState state = stack.State;
             int taken = inventory.Remove(stack, count);
-            if (taken > 0) Dropped?.Invoke(item, taken);
+            if (taken > 0)
+            {
+                Dropped?.Invoke(item, taken);
+                DroppedWithAmount?.Invoke(item, taken, amount);
+                DroppedWithState?.Invoke(item, taken, amount, state);
+            }
             return taken;
         }
 
@@ -399,16 +440,20 @@ namespace InventorySystem.Netcode
             if (consumablesUsedOn == UseOn.Server || IsOwner || !IsSpawned) return InventoryRequests.UseHere(inventory, stack);
 
             // The owner has the real stats: take the item here and have the owner do what it does.
+            // An item with an amount is poured whole: only the owner knows how much their pools are missing.
             if (!InventoryRequests.CanUse(inventory, stack, out ConsumableItem consumable)) return false;
-            if (consumable.ConsumedOnUse) inventory.Remove(stack, 1);
-            UseOnOwnerRpc(consumable.Id);
+            float amount = stack.Amount;
+            InventoryRequests.TakeUsed(inventory, stack, consumable, amount);
+            UseOnOwnerRpc(consumable.Id, amount);
             return true;
         }
 
         [Rpc(SendTo.Owner)]
-        void UseOnOwnerRpc(string itemId)
+        void UseOnOwnerRpc(string itemId, float amount)
         {
-            if (inventory.Database != null && inventory.Database.Find(itemId) is ConsumableItem consumable) consumable.Use(gameObject);
+            if (inventory.Database == null || !(inventory.Database.Find(itemId) is ConsumableItem consumable)) return;
+            if (consumable.HasAmount) consumable.UseAmount(gameObject, amount);
+            else consumable.Use(gameObject);
         }
 
         // ---- Everyone else ----
@@ -467,11 +512,32 @@ namespace InventorySystem.Netcode
                     InventorySnapshot.Stack stack = reading ? default : inventory.stacks[i];
                     string bag = stack.bag ?? "", item = stack.item ?? "", instance = stack.instance ?? "";
                     int count = stack.count;
+                    float amount = stack.amount;
+                    bool placed = stack.placed, rotated = stack.rotated, unidentified = stack.unidentified;
+                    int x = stack.x, y = stack.y, blessing = stack.blessing, wear = stack.wear;
                     serializer.SerializeValue(ref bag);
                     serializer.SerializeValue(ref item);
                     serializer.SerializeValue(ref count);
                     serializer.SerializeValue(ref instance);
-                    if (reading) inventory.stacks.Add(new InventorySnapshot.Stack { bag = bag, item = item, count = count, instance = instance });
+                    serializer.SerializeValue(ref amount);
+                    serializer.SerializeValue(ref placed);
+                    serializer.SerializeValue(ref blessing);
+                    serializer.SerializeValue(ref unidentified);
+                    serializer.SerializeValue(ref wear);
+                    if (placed)
+                    {
+                        serializer.SerializeValue(ref x);
+                        serializer.SerializeValue(ref y);
+                        serializer.SerializeValue(ref rotated);
+                    }
+                    if (reading)
+                    {
+                        inventory.stacks.Add(new InventorySnapshot.Stack
+                        {
+                            bag = bag, item = item, count = count, instance = instance, amount = amount, placed = placed, x = x, y = y, rotated = rotated,
+                            blessing = blessing, unidentified = unidentified, wear = wear,
+                        });
+                    }
                 }
 
                 bool hasEquipment = equipment != null;

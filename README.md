@@ -25,11 +25,31 @@ Weapons, armour, rings and spells are **equipment items**: while in effect they 
 tags to the wearer, and run their **Effects**, a list of your own `EquipEffect` subclasses (grant abilities, spawn a
 particle effect...). Effects are `[Serializable]` classes chosen with the list's + button.
 
+Any item can **hold an amount** (Max Amount above 0): a potion that is part drunk, a quiver. Each stack keeps its
+`Amount` (0 to Max Amount), and ones holding different amounts stack separately. Add with `Add(item, count, amount)`
+(negative = full), change with `SetAmount` / `TakeAmount`. A Consumable with an amount restores per point and pours only
+what is missing, keeping the rest; *Leaves Behind* is put in the bag when one is used up.
+
+## Blessed, cursed and unidentified items
+
+Each stack has an `ItemState`: a blessing (above 0 blessed, below 0 cursed) and whether its owner knows it yet. The
+package stores, saves and syncs it and keeps stacks in different states apart; your game decides what a blessing does.
+Pass a state to `Inventory.Add`, change it with `SetState` / `Identify`, and carry it on pickups with
+`NetworkInventory.DroppedWithState`. On `Equipment`, *Cursed Items Stick* keeps equipped cursed items on (see `IsStuck`,
+`CurseHolds`), *Equipping Identifies* identifies what is equipped, and `ExtraModifiers` lets a stack add modifiers of
+its own (a blessed piece guarding better).
+
 ## Components
 
 - **Inventory**: bags in priority order, each taking some categories (and their descendants; none = everything),
   limited to some spaces or unlimited, optionally storage (never equipped from), with an overflow bag. `Add`, `Remove`,
   `Move`, `Reorder` (a stack to another place in its bag), `Count`, `Has`, `FindAll`, `RoomFor`, a `StackChanged` event, and `Capture()` / `Restore(snapshot, database)`.
+- **Grid bags** (Diablo-style): tick *Grid* on a bag and give it *Columns* x *Rows* cells. Each item's *Grid Size*
+  (x across, y down: a knife 1 x 1, a sword 1 x 2) is how many cells its stack covers, at `ItemStack.Cell`. Items go
+  in at the first cells they fit, down each column from the left; `Place(stack, cell)` moves one, merging into or
+  swapping with a single stack in the way. In a grid bag, indexes (`IndexOf`, `Reorder`, `UnequipInto`) are cells:
+  y * Columns + x, plus `InventoryBag.RotatedFlag` for the item turned a quarter turn (`ItemStack.Rotated`). Cells and
+  turns are saved and synced.
 - **Equipment** (next to Inventory, and a StatSheet if the character has stats): slot counts per type in *Layout*,
   starting equipment, optional attunement and equip-weight stats. `Equip`, `EquipAnywhere`, `Unequip`, `Select`,
   `Cycle(type, direction)`, `UseQuickItem()`, `InHand(hand)`, `SlotChanged`, `SelectionChanged` and `HeldChanged`

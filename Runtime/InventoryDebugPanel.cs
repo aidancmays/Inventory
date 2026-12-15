@@ -104,6 +104,7 @@ namespace InventorySystem
             DrawSlots(equipment, EquipSlotType.Ring, "Rings");
             DrawSlots(equipment, EquipSlotType.QuickItem, "Quick");
             DrawSlots(equipment, EquipSlotType.Spell, "Spells");
+            DrawSlots(equipment, EquipSlotType.Ammo, "Ammo");
 
             string attunement = equipment.AttunementCapacity == int.MaxValue ? "-" : equipment.AttunementCapacity.ToString();
             GUILayout.Label($"Attunement {equipment.AttunementUsed} / {attunement}    Equipped weight {equipment.EquippedWeight:0.##}", dim);

@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.8.0] - 2026-12-04
+
+- Ammo: `EquipSlotType.Ammo` (added after Spell, so saved slot types keep their numbers), `Equipment.Layout.ammo`
+  (default 0), cycled like the hands (`Cycle(EquipSlotType.Ammo)`), and `AmmoItem` (goes only in Ammo slots, stacks of
+  20 by default, optional projectile model). `Equipment.ActiveAmmo`: the selected Ammo slot's stack, falling through to
+  the next filled Ammo slot when that one is empty. The debug panel lists Ammo slots.
+- `Inventory.Restore` keeps to each item's Max Stack: a saved stack bigger than the item now allows (a save from before
+  its Max Stack went down) comes back as several stacks, while there is room.
+
+## [0.7.0] - 2026-12-03
+
+- Item states, roguelike style: `ItemState` (`blessing`: above 0 blessed, below 0 cursed; `unidentified`). Each
+  `ItemStack` has a `State` (`Blessing`, `IsIdentified`); stacks in different states never merge.
+  `Inventory.Add(item, count, amount, state)`, `RoomFor(item, amount, state)`, `InventoryBag.RoomFor(item, amount, state)`,
+  `ItemStack.Matches(item, amount, state)`. `Inventory.SetState(stack, state)` and `Identify(stack)`.
+- Snapshots save the state (`InventorySnapshot.Stack.blessing`, `unidentified`; old saves load as normal and known),
+  `Mirror` follows changes, and `NetworkInventory` syncs it. `NetworkInventory.DroppedWithState(item, count, amount, state)`.
+- `Equipment` *Cursed Items Stick*: an equipped cursed stack can't be unequipped, replaced, moved to another slot,
+  dropped through `NetworkInventory`, or switched away from in a cycled slot (`IsStuck`, optional `CurseHolds` to lift it
+  from code). *Equipping Identifies*: equipping identifies the stack.
+- `Equipment.ExtraModifiers`: optional per-stack stat modifiers added with the item's own while it is in effect.
+- Durability: `ItemDefinition.Durability` (uses before it breaks; 0 = never) and `ItemState.wear` (saved as
+  `InventorySnapshot.Stack.wear`, synced by `NetworkInventory`). `Inventory.Wear(stack, uses)` wears it and, once worn
+  out, takes it out (unequipping it even when cursed) and raises `Inventory.Broke`. `ItemStack.Durability`,
+  `DurabilityLeft`. What counts as a use is the game's to decide.
+- `ItemDefinition.FlavorText`: optional flavour text, kept apart from the description.
+- `Equipment.AddInto(type, index, item, count, amount, state)`: gives new items straight into an empty slot (for handing
+  things back); with Equipped Items Leave The Bag they never need bag room. Returns how many went in.
+
+## [0.6.0] - 2026-12-02
+
+- Grid bags (Diablo-style): `InventoryBag` *Grid*, *Columns*, *Rows* (or `InventoryBag.Grid(id, columns, rows)`). Each
+  stack takes its item's `ItemDefinition.GridSize` in cells (x across, y down; default 1 x 1) at `ItemStack.Cell` (its
+  top-left; `Footprint` is the whole area). New stacks go at the first cells they fit in, down each column from the left.
+- In a grid bag an index is a cell (y * Columns + x): `Inventory.IndexOf`, `Reorder` and `Equipment.UnequipInto` use it,
+  so `IInventoryRequests` and `NetworkInventory` need no new requests.
+- `Inventory.Place(stack, cell)`: moves into free cells; onto one stack of the same item, as many as fit merge into it;
+  onto one other stack, they swap (it goes where the moved one was, else wherever it fits). Refused over two or more.
+- `InventoryBag.Fits`, `TryFindCell`, `StackAt`, `StacksUnder`, `InBounds`, `CellAt`, `IndexOfCell`, `IsCellIndex`,
+  `HasRoomForNew(item)`. `RoomFor`, `BagWithRoomFor`, `Move` and `Add` count room by shape in grid bags.
+- Equipment with Equipped Items Leave The Bag: unequipping into a grid cell swaps with one stack in the way that can
+  take the slot; what an equip replaces goes into the cells the new item left, if it fits, else wherever it fits.
+- Rotation: `ItemStack.Rotated` (a quarter turn: it covers GridSize with x and y swapped; `ItemStack.Size`).
+  `Inventory.Place(stack, cell, rotated)`; in indexes, `InventoryBag.RotatedFlag` (`IndexFor(cell, rotated)`) asks for
+  it turned, no flag = upright. Items put in without a place go upright where they first fit, else turned
+  (`InventoryBag.TryFindPlace`).
+- Snapshots save each stack's cell and turn (`InventorySnapshot.Stack.x`, `y`, `placed`); saves from before grids (or a grid
+  that has shrunk) put stacks wherever they fit. `NetworkInventory` syncs cells and `Mirror` follows moves.
+
+## [0.5.0] - 2026-11-30
+
+- Items can hold an amount: `ItemDefinition` *Max Amount* (0 = none), `HasAmount`, `MaxAmount`. Each stack has an
+  `ItemStack.Amount` (the same for every one in it; ones holding other amounts are separate stacks), `IsFull` and
+  `Matches(item, amount)`. For things like a part-filled potion.
+- `Inventory.Add(item, count, amount)`, `RoomFor(item, amount)` and `InventoryBag.RoomFor(item, amount)` (negative =
+  full). `Inventory.SetAmount(stack, amount)` (from a bigger stack, one splits off into its own stack),
+  `TakeAmount(stack, amount, removeWhenEmpty)`, and `Inventory.AmountOf(item, amount)`.
+- Snapshots save each stack's amount (`InventorySnapshot.Stack.amount`, negative = full, so old saves load full);
+  `Mirror` raises `StackChanged` when only the amount changed.
+- `ConsumableItem.UseAmount(user, available)`: for items with an amount, each restore is per point and only what the
+  pools are missing is poured; the rest stays in the item. *Leaves Behind*: an item put in the bag when one is used up
+  (an empty bottle).
+- `InventoryRequests.TakeUsed(inventory, stack, consumable, poured)`: takes what a use spent. `Equipment.UseQuickItem`
+  goes through `InventoryRequests.UseHere`.
+- `NetworkInventory`: owner-side use of amount items (`PourRpc`, one at a time), amounts in the synced state, and
+  `DroppedWithAmount(item, count, amount)` next to `Dropped`.
+
 ## [0.4.0] - 2026-11-24
 
 - `Inventory.Reorder(stack, index)`: move a stack to another place in its own bag (index clamped, so past the end puts
